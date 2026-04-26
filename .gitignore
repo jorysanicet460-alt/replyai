@@ -1,0 +1,56 @@
+# ─── Secrets & env ───────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ─── Données runtime (utilisateurs, logs) ────────
+data/
+*.log
+
+# ─── Node ────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+
+# ─── PM2 ─────────────────────────────────────────
+.pm2/
+ecosystem.config.js
+
+# ─── Build / cache ───────────────────────────────
+dist/
+build/
+.cache/
+.tmp/
+
+# ─── Éditeurs ────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ─── OS ──────────────────────────────────────────
+*~
+*.bak
+
+# ─── Fichiers home utilisateur (le repo est dans $HOME) ──
+.bashrc
+.bash_logout
+.bash_history
+.profile
+.sudo_as_admin_successful
+.npm/
+.local/
+.claude/
+.claude.json
+.cache/
+.config/
+.ssh/
+.gnupg/
+.viminfo
