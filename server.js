@@ -235,7 +235,53 @@ const TONE = {
   direct:        'direct, concis et assertif',
 };
 
-function buildGeneratePrompt(message, objective, tone, intent) {
+// Étiquettes humaines pour les clés de contexte structuré envoyées par le frontend
+const CONTEXT_LABELS = {
+  date:            'Date',
+  time:            'Heure',
+  place:           'Lieu / plateforme',
+  details:         'Détails du projet',
+  objective_extra: 'Objectif visé',
+  amount:          'Montant',
+  conditions:      'Conditions',
+  issue:           'Cause identifiée',
+  resolution:      'Solution envisagée',
+};
+
+function buildContextBlock(context) {
+  if (!context || typeof context !== 'object') return '';
+  const lines = [];
+  for (const [key, label] of Object.entries(CONTEXT_LABELS)) {
+    const v = typeof context[key] === 'string' ? context[key].trim() : '';
+    if (v) lines.push(`- ${label} : ${v}`);
+  }
+  if (!lines.length) return '';
+  return `
+
+📌 PRÉCISIONS FOURNIES PAR L'UTILISATEUR (à utiliser fidèlement, telles quelles) :
+${lines.join('\n')}
+`;
+}
+
+const ANTI_HALLUCINATION_RULES = `🔒 RÈGLES STRICTES — À RESPECTER ABSOLUMENT :
+1. NE JAMAIS inventer d'informations qui ne sont PAS présentes dans :
+   (a) le message original reçu, OU
+   (b) les précisions fournies par l'utilisateur (intention + champs structurés).
+2. Pour toute info manquante (date, heure, lieu, montant, nom, échéance, etc.) :
+   → ne la devine JAMAIS, ne la crée JAMAIS
+   → utilise une formulation neutre, OU invite l'utilisateur à préciser.
+   Exemples acceptables :
+     • "Merci de me confirmer vos disponibilités."
+     • "Nous pouvons organiser cela selon vos préférences."
+     • "N'hésitez pas à me préciser le créneau qui vous arrange."
+     • "Je reste à votre disposition pour convenir des modalités."
+3. STRICTEMENT INTERDIT : ajouter des détails spécifiques non fournis
+   (ex : "lundi", "14h", "demain matin", "150€", "à mon bureau", etc.)
+   si ces détails n'apparaissent ni dans le message reçu ni dans les précisions.
+4. Reste fidèle au contenu et à l'esprit du message initial.
+5. Priorité absolue : FIABILITÉ > créativité. En cas de doute, reste neutre.`;
+
+function buildGeneratePrompt(message, objective, tone, intent, context) {
   const intentBlock = intent && intent.trim() ? `
 
 ⚡ INTENTION SPÉCIFIQUE DE L'UTILISATEUR (PRIORITÉ ABSOLUE) :
@@ -246,7 +292,11 @@ ${intent.trim()}
 ⚠️  CETTE INTENTION PRIME SUR TOUT LE RESTE. Ta réponse DOIT explicitement refléter cette intention concrète (chiffres, conditions, demandes spécifiques) tout en respectant l'objectif et le ton demandés. Ne contourne pas, ne minimise pas, ne reformule pas vaguement — intègre l'intention de manière claire et naturelle dans le corps de l'email.
 ` : '';
 
-  return `Tu es un expert en communication professionnelle, spécialisé dans la rédaction d'emails efficaces et adaptés.
+  const contextBlock = buildContextBlock(context);
+
+  return `Tu es un assistant de rédaction d'emails professionnel, spécialisé dans des réponses fiables et adaptées.
+
+${ANTI_HALLUCINATION_RULES}
 
 MESSAGE REÇU PAR L'UTILISATEUR :
 """
@@ -257,9 +307,9 @@ PARAMÈTRES :
 - Objectif : ${OBJECTIVE[objective] || objective}
 - Ton : ${TONE[tone] || tone}
 - Langue : Français uniquement
-${intentBlock}
+${contextBlock}${intentBlock}
 MISSION :
-Génère un email structuré complet en réponse à ce message.
+Génère un email structuré complet en réponse à ce message, en respectant strictement les RÈGLES STRICTES ci-dessus. Toutes les précisions fournies par l'utilisateur DOIVENT être intégrées telles quelles dans la réponse — ne les ignore jamais, ne les reformule pas vaguement.
 
 Réponds UNIQUEMENT avec un objet JSON valide (aucun markdown, aucune balise code, aucun texte avant ou après) :
 {
@@ -279,14 +329,18 @@ RÈGLES IMPÉRATIVES :
 - Chaque variante = directement le corps de l'email (salutation + corps + formule de politesse)
 - Aucun placeholder entre crochets dans la sortie — texte 100% prêt à envoyer
 - Les 3 variantes doivent être réellement distinctes du body principal
+- AUCUNE info inventée : utilise le réel, ou propose à l'interlocuteur de préciser
 - JSON strict valide uniquement, rien d'autre`;
 }
 
-function buildImprovePrompt(currentBody, objective, tone, intent) {
+function buildImprovePrompt(currentBody, objective, tone, intent, context) {
   const intentBlock = intent && intent.trim() ? `
 - Intention spécifique à préserver et renforcer : "${intent.trim()}"` : '';
+  const contextBlock = buildContextBlock(context);
 
-  return `Tu es un expert en rédaction d'emails. Améliore le brouillon ci-dessous pour le rendre plus efficace, plus clair, mieux structuré et plus impactant — tout en conservant le sens et l'intention.
+  return `Tu es un assistant de rédaction d'emails professionnel. Améliore le brouillon ci-dessous pour le rendre plus efficace, plus clair, mieux structuré et plus impactant — tout en conservant fidèlement le sens et l'intention.
+
+${ANTI_HALLUCINATION_RULES}
 
 BROUILLON ACTUEL :
 """
@@ -296,7 +350,7 @@ ${currentBody}
 PARAMÈTRES :
 - Objectif : ${OBJECTIVE[objective] || objective}
 - Ton : ${TONE[tone] || tone}${intentBlock}
-
+${contextBlock}
 Réponds UNIQUEMENT avec un objet JSON valide :
 {
   "subject": "Objet de l'email — concis et descriptif",
@@ -309,7 +363,7 @@ Réponds UNIQUEMENT avec un objet JSON valide :
   ]
 }
 
-N'inclus JAMAIS les mots "Version COURTE", "FORMELLE", "DIRECTE" dans les valeurs JSON. JSON strict uniquement, rien d'autre.`;
+N'inclus JAMAIS les mots "Version COURTE", "FORMELLE", "DIRECTE" dans les valeurs JSON. AUCUNE info inventée — si une donnée manque, reste neutre. JSON strict uniquement, rien d'autre.`;
 }
 
 function extractJSON(text) {
@@ -337,6 +391,21 @@ function validateAIResponse(parsed) {
   return true;
 }
 
+// Sanitise les champs structurés envoyés par l'UI dynamique.
+// Filtre les clés inconnues, force string + trim + limite longueur.
+function sanitizeContext(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const key of Object.keys(CONTEXT_LABELS)) {
+    const v = raw[key];
+    if (typeof v === 'string') {
+      const t = v.trim().slice(0, 200);
+      if (t) out[key] = t;
+    }
+  }
+  return out;
+}
+
 // POST /api/generate (auth optionnelle — quota géré côté client en mode freemium)
 app.post('/api/generate', optionalAuth, async (req, res) => {
   const {
@@ -344,6 +413,7 @@ app.post('/api/generate', optionalAuth, async (req, res) => {
     objective    = 'repondre',
     tone         = 'professionnel',
     intent       = '',
+    context      = {},
     mode         = 'generate',
     bypassCache  = false,
   } = req.body;
@@ -353,17 +423,19 @@ app.post('/api/generate', optionalAuth, async (req, res) => {
   if (trimmed.length < 5)    return res.status(400).json({ error: 'Message trop court (5 caractères min).' });
   if (trimmed.length > 5000) return res.status(400).json({ error: 'Message trop long (5000 caractères max).' });
 
-  const cleanIntent = typeof intent === 'string' ? intent.trim().slice(0, 500) : '';
+  const cleanIntent  = typeof intent === 'string' ? intent.trim().slice(0, 500) : '';
+  const cleanContext = sanitizeContext(context);
+  const ctxKey       = JSON.stringify(cleanContext);
 
-  const cacheKey = `${req.user?.id || 'anon'}:${mode}:${objective}:${tone}:${cleanIntent.slice(0, 80)}:${trimmed.slice(0, 120)}`;
+  const cacheKey = `${req.user?.id || 'anon'}:${mode}:${objective}:${tone}:${cleanIntent.slice(0, 80)}:${ctxKey.slice(0, 120)}:${trimmed.slice(0, 120)}`;
   if (!bypassCache && mode !== 'improve') {
     const cached = cacheGet(cacheKey);
     if (cached) return res.json({ ...cached, _cached: true });
   }
 
   const prompt = mode === 'improve'
-    ? buildImprovePrompt(trimmed, objective, tone, cleanIntent)
-    : buildGeneratePrompt(trimmed, objective, tone, cleanIntent);
+    ? buildImprovePrompt(trimmed, objective, tone, cleanIntent, cleanContext)
+    : buildGeneratePrompt(trimmed, objective, tone, cleanIntent, cleanContext);
 
   try {
     const { data } = await axios.post(
