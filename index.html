@@ -344,6 +344,24 @@
       letter-spacing: 0.02em;
     }
 
+    /* ───── UI DYNAMIQUE (détection contextuelle) ───── */
+    .context-section {
+      animation: fadeUp 0.35s ease forwards;
+    }
+    .context-section input[type="text"] {
+      transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+    }
+    .context-section input[type="text"]:focus {
+      outline: none; background: #fff;
+      border-color: #10b981;
+      box-shadow: 0 0 0 3px rgba(16,185,129,0.15);
+    }
+    .context-section input[type="text"]::placeholder { color: #cbd5e1; }
+    .context-section .ctx-prefilled {
+      background: linear-gradient(90deg, #ecfdf5 0%, #f0fdf4 100%);
+      border-color: #a7f3d0;
+    }
+
     /* Paywall card */
     .paywall {
       background: linear-gradient(135deg, #faf5ff 0%, #eef2ff 100%);
@@ -482,6 +500,25 @@
           </svg>
           Ajoute une précision pour rendre ta réponse encore plus personnalisée.
         </p>
+
+        <!-- ───── UI DYNAMIQUE — apparaît selon ce que ReplyAI détecte dans le message ───── -->
+        <div id="contextSection" class="hidden context-section">
+          <div class="my-5 border-t border-gray-100"></div>
+          <label class="field-label flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+            </svg>
+            <span id="contextSectionTitle">Précisions détectées</span>
+            <span class="text-gray-300 font-normal normal-case tracking-normal">(optionnel)</span>
+          </label>
+          <div id="contextFields" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+          <p class="mt-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2 leading-relaxed flex items-start gap-1.5">
+            <svg class="w-3.5 h-3.5 mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+              <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/>
+            </svg>
+            <span>Renseigne ce que tu sais — laisse vide ce que tu ignores. <strong>L'IA n'inventera aucune information manquante.</strong></span>
+          </p>
+        </div>
       </div>
 
       <button id="generateBtn" onclick="generateEmail()" class="btn-grad w-full text-white font-bold py-4 rounded-xl text-base shadow-lg shadow-indigo-200 flex items-center justify-center gap-2 mt-4">
@@ -1166,6 +1203,149 @@ function useExample(i) {
   ta.style.background = '#f5f3ff';
   setTimeout(() => ta.style.background = '', 600);
   ta.focus(); ta.scrollTop = 0;
+  refreshContextDetection();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DÉTECTION CONTEXTUELLE + UI DYNAMIQUE (avant génération)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const CONTEXT_DETECTORS = {
+  rdv: {
+    label: '📅 Rendez-vous',
+    regex: /\b(rendez-?vous|rdv|meeting|r[eé]union|reunion|appel|call|entretien|dispo(?:nibilit[ée]s?)?|agenda|planning|cr[eé]neau|caler|bloquer\s+(?:un\s+)?(?:cr[eé]neau|moment|heure|2?h))\b/i,
+    fields: [
+      { id: 'ctxDate',  key: 'date',  label: 'Date',              placeholder: 'ex: jeudi 14 mai (laisse vide si non décidé)' },
+      { id: 'ctxTime',  key: 'time',  label: 'Heure',             placeholder: 'ex: 14h30 (laisse vide si non décidé)' },
+      { id: 'ctxPlace', key: 'place', label: 'Lieu / Plateforme', placeholder: 'ex: Discord, Zoom, bureau…' },
+    ],
+    autofill(message) {
+      const places = ['Discord', 'Zoom', 'Microsoft Teams', 'Teams', 'Google Meet', 'Meet', 'Skype', 'Slack', 'Whereby', 'Webex'];
+      for (const p of places) {
+        const re = new RegExp(`\\b${p.replace(/\s+/g, '\\s+')}\\b`, 'i');
+        if (re.test(message)) return { ctxPlace: p };
+      }
+      return {};
+    },
+  },
+  projet: {
+    label: '💼 Projet',
+    regex: /\b(projet|collaboration|partenariat|mission|brief|cahier\s+des\s+charges|prestation|prestataire|deal\b|lancement)\b/i,
+    fields: [
+      { id: 'ctxDetails',   key: 'details',         label: 'Détails à préciser', placeholder: 'ex: livrable attendu, périmètre…' },
+      { id: 'ctxObjective', key: 'objective_extra', label: 'Objectif visé',      placeholder: 'ex: livrer en 3 semaines, doubler le CA…' },
+    ],
+  },
+  prix: {
+    label: '💰 Prix / paiement',
+    regex: /\b(prix|tarif|tarification|devis|facture|remise|r[eé]duction|paiement|r[eè]glement|reglement|budget|montant|co[uû]t|honoraires?|euros?|EUR|USD)\b|€|\$/i,
+    fields: [
+      { id: 'ctxAmount',     key: 'amount',     label: 'Montant',     placeholder: 'ex: 2 500€, 15 000€…' },
+      { id: 'ctxConditions', key: 'conditions', label: 'Conditions',  placeholder: 'ex: 50% à la commande, 30 jours net…' },
+    ],
+  },
+  support: {
+    label: '🛟 Support / problème',
+    regex: /\b(probl[èe]me|bug|erreur|panne|support|incident|r[eé]clamation|d[eé]faut|insatisfait|d[eé]çu|me[cç]ontent|plainte|ne\s+(?:fonctionne|marche)\s+pas)\b/i,
+    fields: [
+      { id: 'ctxIssue',      key: 'issue',      label: 'Cause identifiée',  placeholder: 'ex: erreur de livraison, bug serveur…' },
+      { id: 'ctxResolution', key: 'resolution', label: 'Solution proposée', placeholder: 'ex: remboursement, échange, correctif…' },
+    ],
+  },
+};
+
+let detectionTimer = null;
+
+function detectMessageContext(message) {
+  if (!message || message.trim().length < 12) return [];
+  const found = [];
+  for (const [cat, det] of Object.entries(CONTEXT_DETECTORS)) {
+    if (det.regex.test(message)) found.push(cat);
+  }
+  return found;
+}
+
+function renderContextFields(categories, message) {
+  const section        = $('contextSection');
+  const fieldsContainer = $('contextFields');
+  const title           = $('contextSectionTitle');
+
+  if (!categories.length) {
+    section.classList.add('hidden');
+    return;
+  }
+
+  // Préserve les valeurs déjà saisies par l'utilisateur lors d'un re-render
+  const existing = {};
+  fieldsContainer.querySelectorAll('input[data-key]').forEach(inp => {
+    existing[inp.id] = { value: inp.value, prefilled: inp.dataset.prefilled === '1' };
+  });
+
+  // Fusionne tous les champs des catégories détectées (déduplication par id)
+  const allFields = [];
+  const labels = [];
+  for (const cat of categories) {
+    const det = CONTEXT_DETECTORS[cat];
+    labels.push(det.label);
+    for (const f of det.fields) {
+      if (!allFields.find(x => x.id === f.id)) allFields.push(f);
+    }
+  }
+
+  // Auto-fill : seules valeurs détectables avec haute confiance (ex : plateforme RDV)
+  const autofills = {};
+  for (const cat of categories) {
+    const det = CONTEXT_DETECTORS[cat];
+    if (typeof det.autofill === 'function') Object.assign(autofills, det.autofill(message));
+  }
+
+  title.textContent = `Précisions détectées · ${labels.join(' + ')}`;
+
+  fieldsContainer.innerHTML = allFields.map(f => {
+    const userVal       = existing[f.id]?.value ?? '';
+    const userPrefilled = existing[f.id]?.prefilled === true;
+    const auto          = autofills[f.id] || '';
+    // Si l'utilisateur a saisi sa propre valeur, on la garde.
+    // Sinon on injecte l'auto-fill (et on marque le champ comme pré-rempli pour highlight).
+    const value         = userVal !== '' && !userPrefilled ? userVal : (auto || userVal);
+    const isPrefilled   = !!auto && (userVal === '' || userPrefilled);
+    return `
+      <div>
+        <label class="field-label" for="${f.id}">${f.label}</label>
+        <input id="${f.id}" data-key="${f.key}" data-prefilled="${isPrefilled ? '1' : '0'}"
+          type="text" maxlength="200" value="${escapeHTML(value)}"
+          placeholder="${escapeHTML(f.placeholder)}"
+          class="w-full px-3 py-2.5 rounded-xl border border-gray-200 text-sm text-gray-700 bg-gray-50${isPrefilled ? ' ctx-prefilled' : ''}">
+      </div>`;
+  }).join('');
+
+  // Au moindre changement utilisateur, on retire le marqueur "prefilled" pour ne plus écraser sa saisie
+  fieldsContainer.querySelectorAll('input[data-key]').forEach(inp => {
+    inp.addEventListener('input', () => {
+      inp.dataset.prefilled = '0';
+      inp.classList.remove('ctx-prefilled');
+    }, { once: true });
+  });
+
+  section.classList.remove('hidden');
+}
+
+function collectContextValues() {
+  const ctx = {};
+  document.querySelectorAll('#contextFields input[data-key]').forEach(inp => {
+    const v = inp.value.trim();
+    if (v) ctx[inp.dataset.key] = v.slice(0, 200);
+  });
+  return ctx;
+}
+
+function refreshContextDetection() {
+  clearTimeout(detectionTimer);
+  detectionTimer = setTimeout(() => {
+    const msg  = $('inputMessage').value;
+    const cats = detectMessageContext(msg);
+    renderContextFields(cats, msg);
+  }, 220);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1191,6 +1371,7 @@ async function generateEmail() {
     objective: $('objective').value,
     tone:      $('tone').value,
     intent:    $('inputIntent').value.trim(),
+    context:   collectContextValues(),
   };
   setMainLoading(true);
   startLoader('initial');
@@ -1240,6 +1421,7 @@ async function improveEmail() {
       objective: lastRequest?.objective || 'repondre',
       tone:      lastRequest?.tone      || 'professionnel',
       intent:    lastRequest?.intent    || '',
+      context:   lastRequest?.context   || {},
       mode:      'improve',
     });
     currentEmail = data;
@@ -1618,6 +1800,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   renderExamples();
   refreshNavUI();
   refreshQuotaUI();
+
+  // Détection contextuelle — déclenchée pendant la frappe (debounce 220ms)
+  $('inputMessage').addEventListener('input', refreshContextDetection);
 
   // Détection du token de reset password dans l'URL
   const params = new URLSearchParams(location.search);
